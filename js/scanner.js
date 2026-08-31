@@ -28,15 +28,25 @@ const QRScanner = (function() {
         return 'Scanner otomatis tidak tersedia di browser ini. Kamu tetap bisa menggunakan mode manual paste.';
     }
 
+    function hasJsQr() {
+        return typeof window !== 'undefined' && !!window.jsQR;
+    }
+
     async function initDetector() {
-        if (typeof BarcodeDetector === 'undefined') return false;
-        try {
-            detector = new BarcodeDetector({ formats: ['qr_code'] });
-            return true;
-        } catch (e) {
-            console.warn('BarcodeDetector init failed:', e);
-            return false;
+        if (typeof BarcodeDetector !== 'undefined') {
+            try {
+                detector = new BarcodeDetector({ formats: ['qr_code'] });
+                return true;
+            } catch (e) {
+                console.warn('BarcodeDetector init failed:', e);
+            }
         }
+
+        if (hasJsQr()) {
+            return true;
+        }
+
+        return false;
     }
 
     async function startScanner(videoElement, detectCallback) {
@@ -51,7 +61,7 @@ const QRScanner = (function() {
         try {
             stream = await navigator.mediaDevices.getUserMedia({
                 video: {
-                    facingMode: 'environment',
+                    facingMode: { ideal: 'environment' },
                     width: { ideal: 1280 },
                     height: { ideal: 720 }
                 }
@@ -63,16 +73,14 @@ const QRScanner = (function() {
             scanCtx = scanCanvas.getContext('2d', { willReadFrequently: true });
 
             const hasDetector = await initDetector();
-            if (hasDetector) {
-                scanning = true;
-                requestAnimationFrame(scanLoop);
-            } else {
-                scanning = false;
-                detector = null;
-                if (window.App && window.App.showScannerFallback) {
-                    window.App.showScannerFallback('Scanner otomatis tidak tersedia di browser ini. Gunakan mode paste manual untuk QR AES-256-GCM.');
-                }
+            if (!hasDetector) {
+                alert('Browser ini tidak bisa decode QR dari kamera. Gunakan Chrome/Edge terbaru atau paste isi QR secara manual.');
+                stopScanner();
+                return false;
             }
+
+            scanning = true;
+            requestAnimationFrame(scanLoop);
             return true;
         } catch (err) {
             console.error('Camera access failed:', err);
@@ -81,13 +89,32 @@ const QRScanner = (function() {
         }
     }
 
-    async function scanLoop() {
-        if (!scanning || !video || !onDetect || !scanCtx) {
-            return;
+    function decodeFromCanvasImage() {
+        if (!scanCanvas || !scanCtx || !hasJsQr()) {
+            return null;
         }
 
-        if (!detector) {
-            scanning = false;
+        const width = scanCanvas.width;
+        const height = scanCanvas.height;
+        if (!width || !height) {
+            return null;
+        }
+
+        const imageData = scanCtx.getImageData(0, 0, width, height);
+        const result = window.jsQR(imageData.data, width, height, {
+            inversionAttempts: 'attemptBoth',
+            returnDetailedScanResult: false
+        });
+
+        if (!result) {
+            return null;
+        }
+
+        return (result.data || '').trim();
+    }
+
+    async function scanLoop() {
+        if (!scanning || !video || !onDetect || !scanCtx) {
             return;
         }
 
@@ -101,13 +128,19 @@ const QRScanner = (function() {
                 scanCanvas.height = vh;
                 scanCtx.drawImage(video, 0, 0, vw, vh);
 
-                try {
-                    const barcodes = await detector.detect(scanCanvas);
-                    if (barcodes && barcodes.length > 0) {
-                        text = (barcodes[0].rawValue || '').trim();
+                if (detector) {
+                    try {
+                        const barcodes = await detector.detect(scanCanvas);
+                        if (barcodes && barcodes.length > 0) {
+                            text = (barcodes[0].rawValue || '').trim();
+                        }
+                    } catch (e) {
+                        console.warn('Detect error:', e);
                     }
-                } catch (e) {
-                    console.warn('Detect error:', e);
+                }
+
+                if (!text && hasJsQr()) {
+                    text = decodeFromCanvasImage();
                 }
 
                 if (text) {
