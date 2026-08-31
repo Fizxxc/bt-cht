@@ -2,11 +2,21 @@ const App = (function() {
     let currentText = '';
     let currentQR = null;
     let updateTimer = null;
-    let updateInterval = 1000;
+    let updateInterval = 700;
     let isEncrypted = true;
     let isListening = false;
     let recognition = null;
     let decryptedMessages = [];
+    let transferCursor = 0;
+    let currentTransferSession = null;
+    let transferSessions = new Map();
+
+    const TRANSFER_CONFIG = {
+        minInterval: 300,
+        maxInterval: 1500,
+        defaultInterval: 700,
+        chunkSize: 180
+    };
 
     const els = {};
 
@@ -60,6 +70,7 @@ const App = (function() {
         els.importInput.addEventListener('change', importData);
         els.setPassBtn.addEventListener('click', setPassphrase);
         els.speedInput.addEventListener('input', onSpeedChange);
+        updateSpeedLabel();
         els.bleScanBtn.addEventListener('click', scanBluetooth);
         els.bleConnectBtn.addEventListener('click', connectBluetooth);
         els.bleCallBtn.addEventListener('click', startBluetoothCall);
@@ -78,6 +89,18 @@ const App = (function() {
         updateQR();
     }
 
+    function setTransferStatusText(text) {
+        if (!els.scannedText) return;
+        els.scannedText.textContent = text;
+    }
+
+    function updateSpeedLabel() {
+        if (!els.speedInput) return;
+        const speedValue = Number(els.speedInput.value || TRANSFER_CONFIG.defaultInterval);
+        const label = document.getElementById('speedLabel');
+        if (label) label.textContent = String(speedValue);
+    }
+
     function onTextInput() {
         currentText = els.textInput.value;
         scheduleQRUpdate();
@@ -85,9 +108,100 @@ const App = (function() {
 
     function onSpeedChange() {
         const val = parseInt(els.speedInput.value, 10);
-        if (!isNaN(val) && val >= 100) {
-            updateInterval = val;
+        if (!isNaN(val) && val >= TRANSFER_CONFIG.minInterval) {
+            updateInterval = Math.min(val, TRANSFER_CONFIG.maxInterval);
+            updateSpeedLabel();
             scheduleQRUpdate();
+        }
+    }
+
+    function encodeBase64Url(value) {
+        const bytes = new TextEncoder().encode(value);
+        let binary = '';
+        bytes.forEach(byte => {
+            binary += String.fromCharCode(byte);
+        });
+        return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+    }
+
+    function decodeBase64Url(value) {
+        const normalized = String(value || '').replace(/-/g, '+').replace(/_/g, '/');
+        const pad = normalized.length % 4 === 0 ? '' : '='.repeat(4 - (normalized.length % 4));
+        const binary = atob(normalized + pad);
+        const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
+        return new TextDecoder().decode(bytes);
+    }
+
+    async function sha256Hex(value) {
+        const bytes = new TextEncoder().encode(value);
+        const hash = await crypto.subtle.digest('SHA-256', bytes);
+        return Array.from(new Uint8Array(hash))
+            .map(byte => byte.toString(16).padStart(2, '0'))
+            .join('');
+    }
+
+    async function buildTransferFrames(rawData, transferId = `tx-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`) {
+        const checksum = await sha256Hex(rawData);
+        const frameSize = Math.max(32, TRANSFER_CONFIG.chunkSize);
+        const totalFrames = Math.max(1, Math.ceil(rawData.length / frameSize));
+        const frames = [];
+
+        for (let index = 0; index < totalFrames; index += 1) {
+            const start = index * frameSize;
+            const chunk = rawData.slice(start, start + frameSize);
+            const payload = encodeBase64Url(chunk);
+            const frameText = `${transferId}|${index}|${totalFrames}|${payload}|${checksum}`;
+            frames.push({ transferId, index, totalFrames, checksum, payload, raw: frameText });
+        }
+
+        return { transferId, totalFrames, frames, checksum, rawData };
+    }
+
+    function parseTransferFrame(rawText) {
+        if (!rawText || typeof rawText !== 'string') return null;
+        const parts = rawText.split('|');
+        if (parts.length !== 5) return null;
+        const [transferId, frameIndex, totalFrames, payload, checksum] = parts;
+        if (!transferId || Number.isNaN(Number(frameIndex)) || Number.isNaN(Number(totalFrames))) {
+            return null;
+        }
+        return {
+            transferId,
+            index: Number(frameIndex),
+            totalFrames: Number(totalFrames),
+            payload,
+            checksum
+        };
+    }
+
+    function reconstructFromFrames(frameMap, totalFrames) {
+        const ordered = [];
+        for (let index = 0; index < totalFrames; index += 1) {
+            if (!frameMap.has(index)) {
+                return null;
+            }
+            const encoded = frameMap.get(index);
+            ordered.push(decodeBase64Url(encoded));
+        }
+        return ordered.join('');
+    }
+
+    function renderCurrentTransferFrame() {
+        if (!currentTransferSession || !currentTransferSession.frames || !currentTransferSession.frames.length) {
+            return;
+        }
+        const frame = currentTransferSession.frames[transferCursor] || currentTransferSession.frames[0];
+        if (!frame || !frame.raw) return;
+        currentQR = new QRCodeGenerator(frame.raw, {
+            errorCorrectionLevel: 1,
+            version: 0
+        });
+        currentQR.renderToCanvas(els.qrCanvas, 5);
+        const frameNumber = frame.index + 1;
+        const total = currentTransferSession.totalFrames;
+        const status = `Transfer ${currentTransferSession.transferId} • Frame ${frameNumber}/${total}`;
+        if (els.decryptedPreview) {
+            els.decryptedPreview.textContent = status;
         }
     }
 
@@ -100,6 +214,8 @@ const App = (function() {
 
     async function updateQR() {
         if (!currentText || currentText.trim() === '') {
+            currentTransferSession = null;
+            transferCursor = 0;
             currentQR = null;
             drawEmptyQR();
             return;
@@ -115,12 +231,14 @@ const App = (function() {
             }
         }
 
+        if (!currentTransferSession || currentTransferSession.rawData !== payload) {
+            currentTransferSession = await buildTransferFrames(payload);
+            transferCursor = 0;
+        }
+
         try {
-            currentQR = new QRCodeGenerator(payload, {
-                errorCorrectionLevel: 1,
-                version: 0
-            });
-            currentQR.renderToCanvas(els.qrCanvas, 5);
+            renderCurrentTransferFrame();
+            transferCursor = (transferCursor + 1) % currentTransferSession.totalFrames;
         } catch (e) {
             console.error('QR generation error:', e);
             drawEmptyQR();
@@ -260,8 +378,104 @@ const App = (function() {
         return null;
     }
 
+    async function handleReceivedTransfer(frame) {
+        if (!frame || !frame.transferId) return false;
+
+        let session = transferSessions.get(frame.transferId);
+        if (!session) {
+            session = {
+                transferId: frame.transferId,
+                totalFrames: frame.totalFrames,
+                checksum: frame.checksum,
+                seen: new Set(),
+                frames: new Map(),
+                complete: false
+            };
+            transferSessions.set(frame.transferId, session);
+        }
+
+        if (session.seen.has(frame.index)) {
+            return true;
+        }
+
+        session.seen.add(frame.index);
+        session.frames.set(frame.index, frame.payload);
+
+        const receivedCount = session.frames.size;
+        const totalFrames = session.totalFrames || frame.totalFrames;
+        const missingFrames = [];
+
+        for (let index = 0; index < totalFrames; index += 1) {
+            if (!session.frames.has(index)) missingFrames.push(index + 1);
+        }
+
+        if (receivedCount < totalFrames) {
+            setTransferStatusText(`Receiving ${receivedCount} / ${totalFrames} frames${missingFrames.length ? ' • Missing: ' + missingFrames.slice(0, 6).join(', ') : ''}`);
+            return true;
+        }
+
+        const reconstructed = reconstructFromFrames(session.frames, totalFrames);
+        if (!reconstructed) {
+            setTransferStatusText('Transfer incomplete. Missing frames detected.');
+            return false;
+        }
+
+        const expectedChecksum = session.checksum || frame.checksum;
+        const actualChecksum = await sha256Hex(reconstructed);
+
+        if (actualChecksum !== expectedChecksum) {
+            setTransferStatusText('Transfer invalid: checksum mismatch.');
+            return false;
+        }
+
+        session.complete = true;
+        setTransferStatusText('Transfer Complete');
+
+        try {
+            const parsed = JSON.parse(reconstructed);
+            const encryptedData = extractEncryptedPayload(parsed);
+            if (encryptedData) {
+                const decrypted = await CryptoManager.decrypt(encryptedData.ciphertext, encryptedData.iv);
+                showDecryptedMessage(decrypted);
+                StorageManager.addMessage({
+                    text: decrypted,
+                    encrypted: true,
+                    direction: 'received'
+                });
+                els.decryptedPreview.textContent = 'Transfer Complete • Decrypted: ' + decrypted.slice(0, 120);
+                renderMessages();
+                return true;
+            }
+        } catch (e) {
+            console.warn('Transfer payload not encrypted object, using raw text fallback:', e);
+        }
+
+        const plainText = String(reconstructed || '').trim();
+        showDecryptedMessage(plainText);
+        StorageManager.addMessage({
+            text: plainText,
+            encrypted: false,
+            direction: 'received'
+        });
+        els.decryptedPreview.textContent = 'Transfer Complete • Plain: ' + plainText.slice(0, 120);
+        renderMessages();
+        return true;
+    }
+
     async function onScannedQR(text) {
         if (!text) return;
+
+        const frame = parseTransferFrame(text);
+        if (frame) {
+            const ok = await handleReceivedTransfer(frame);
+            if (ok && frame.totalFrames > 1) {
+                setTimeout(() => {
+                    QRScanner.stopScanner();
+                    closeScannerModal();
+                }, 900);
+            }
+            return;
+        }
 
         els.scannedText.textContent = 'Raw: ' + text.slice(0, 120);
         els.decryptedPreview.textContent = '';
