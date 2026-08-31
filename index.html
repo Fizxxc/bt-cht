@@ -43,24 +43,26 @@
             </section>
 
             <section class="scanner-section" id="scannerSection" style="display:none;">
-                <div class="scanner-header">
-                    <h3>Scanner QR</h3>
-                    <button id="closeScannerBtn" class="btn btn-small">Tutup</button>
-                </div>
-                <div class="video-container">
-                    <video id="scannerVideo" playsinline autoplay muted></video>
-                    <div class="scan-overlay" id="scanOverlay">
-                        <div class="scan-frame"></div>
+                <div class="scanner-modal">
+                    <div class="scanner-header">
+                        <h3>Scanner QR</h3>
+                        <button id="closeScannerBtn" class="btn btn-small">Tutup</button>
                     </div>
-                </div>
-                <div class="scan-result">
-                    <p><strong>Hasil Scan:</strong></p>
-                    <div id="scannedText" class="scan-text">Menunggu QR code...</div>
-                    <div id="decryptedPreview" class="scan-text"></div>
-                    <div class="manual-scan">
-                        <label for="manualQRInput">Jika scanner tidak berfungsi, paste isi QR di sini:</label>
-                        <textarea id="manualQRInput" rows="2" placeholder='{"e":"...","i":"...","s":"..."}'></textarea>
-                        <button id="manualScanBtn" class="btn btn-small">Proses Manual</button>
+                    <div class="video-container">
+                        <video id="scannerVideo" playsinline autoplay muted></video>
+                        <div class="scan-overlay" id="scanOverlay">
+                            <div class="scan-frame"></div>
+                        </div>
+                    </div>
+                    <div class="scan-result">
+                        <p><strong>Hasil Scan:</strong></p>
+                        <div id="scannedText" class="scan-text">Menunggu QR code...</div>
+                        <div id="decryptedPreview" class="scan-text"></div>
+                        <div class="manual-scan">
+                            <label for="manualQRInput">Jika scanner tidak berfungsi, paste isi QR di sini:</label>
+                            <textarea id="manualQRInput" rows="2" placeholder='{"e":"...","i":"...","s":"..."}'></textarea>
+                            <button id="manualScanBtn" class="btn btn-small">Proses Manual</button>
+                        </div>
                     </div>
                 </div>
             </section>

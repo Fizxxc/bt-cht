@@ -199,20 +199,40 @@ const App = (function() {
         els.micStatus.textContent = '';
     }
 
+    function openScannerModal() {
+        if (!els.scannerSection) return;
+        els.scannerSection.style.display = 'block';
+        els.scannerSection.classList.add('is-open');
+        document.body.classList.add('scanner-open');
+    }
+
+    function closeScannerModal() {
+        if (!els.scannerSection) return;
+        els.scannerSection.style.display = 'none';
+        els.scannerSection.classList.remove('is-open');
+        document.body.classList.remove('scanner-open');
+        els.scanBtn.textContent = '📷 Scan QR';
+    }
+
+    function showScannerFallback(message) {
+        if (!els.scannedText) return;
+        els.scannedText.textContent = message;
+        els.decryptedPreview.textContent = '';
+    }
+
     async function toggleScanner() {
         if (QRScanner.isScanning()) {
             QRScanner.stopScanner();
-            els.scannerSection.style.display = 'none';
-            els.scanBtn.textContent = '📷 Scan QR';
+            closeScannerModal();
             return;
         }
 
         if (!QRScanner.isSupported()) {
-            alert(QRScanner.getUnsupportedReason() + '\n\nSebagai alternatif, kamu bisa:\n1. Gunakan Chrome/Edge/Safari terbaru\n2. Paste isi QR secara manual');
+            alert(QRScanner.getUnsupportedReason() + '\n\nSebagai alternatif, kamu bisa:\n1. Gunakan Chrome/Edge terbaru\n2. Paste isi QR secara manual');
             return;
         }
 
-        els.scannerSection.style.display = 'block';
+        openScannerModal();
         els.scannedText.textContent = 'Menunggu QR code...';
         els.decryptedPreview.textContent = '';
 
@@ -221,11 +241,23 @@ const App = (function() {
         });
 
         if (!ok) {
-            els.scannerSection.style.display = 'none';
-            els.scanBtn.textContent = '📷 Scan QR';
+            closeScannerModal();
         } else {
             els.scanBtn.textContent = '⏹ Stop Scan';
         }
+    }
+
+    function extractEncryptedPayload(payload) {
+        if (!payload || typeof payload !== 'object') return null;
+
+        const ciphertext = payload.e || payload.ciphertext || payload.data || payload.encrypted;
+        const iv = payload.i || payload.iv || payload.initializationVector;
+        const salt = payload.s || payload.salt;
+
+        if (ciphertext && iv) {
+            return { ciphertext, iv, salt };
+        }
+        return null;
     }
 
     async function onScannedQR(text) {
@@ -236,8 +268,9 @@ const App = (function() {
 
         try {
             const parsed = JSON.parse(text);
-            if (parsed.e && parsed.i && parsed.s) {
-                const decrypted = await CryptoManager.decrypt(parsed.e, parsed.i);
+            const encryptedData = extractEncryptedPayload(parsed);
+            if (encryptedData) {
+                const decrypted = await CryptoManager.decrypt(encryptedData.ciphertext, encryptedData.iv);
                 showDecryptedMessage(decrypted);
                 StorageManager.addMessage({
                     text: decrypted,
@@ -245,23 +278,24 @@ const App = (function() {
                     direction: 'received'
                 });
                 els.decryptedPreview.textContent = 'Decrypted: ' + decrypted.slice(0, 120);
-            } else {
-                showDecryptedMessage(text);
-                StorageManager.addMessage({
-                    text: text,
-                    encrypted: false,
-                    direction: 'received'
-                });
-                els.decryptedPreview.textContent = 'Plain: ' + text.slice(0, 120);
+                renderMessages();
+                return;
             }
         } catch (e) {
-            showDecryptedMessage(text);
+            console.warn('Encrypted QR parse failed, trying raw text fallback:', e);
+        }
+
+        try {
+            const plainText = String(text || '').trim();
+            showDecryptedMessage(plainText);
             StorageManager.addMessage({
-                text: text,
+                text: plainText,
                 encrypted: false,
                 direction: 'received'
             });
-            els.decryptedPreview.textContent = 'Plain: ' + text.slice(0, 120);
+            els.decryptedPreview.textContent = 'Plain: ' + plainText.slice(0, 120);
+        } catch (e) {
+            console.warn('Plain QR fallback failed:', e);
         }
 
         renderMessages();
@@ -373,7 +407,7 @@ const App = (function() {
 
     async function scanBluetooth() {
         if (!BluetoothChat.isSupported()) {
-            alert('Web Bluetooth tidak didukung di browser ini. Gunakan Chrome/Edge di Android/Desktop.');
+            alert(BluetoothChat.browserSupportMessage ? BluetoothChat.browserSupportMessage() : 'Web Bluetooth tidak didukung di browser ini. Gunakan Chrome/Edge atau mode QR manual.');
             return;
         }
         try {
@@ -386,7 +420,7 @@ const App = (function() {
 
     async function connectBluetooth() {
         if (!BluetoothChat.isSupported()) {
-            alert('Web Bluetooth tidak didukung di browser ini. Gunakan Chrome/Edge di Android/Desktop.');
+            alert(BluetoothChat.browserSupportMessage ? BluetoothChat.browserSupportMessage() : 'Web Bluetooth tidak didukung di browser ini. Gunakan Chrome/Edge atau mode QR manual.');
             return;
         }
         try {
@@ -400,7 +434,7 @@ const App = (function() {
 
     function startBluetoothCall() {
         if (!BluetoothChat.isSupported()) {
-            alert('Web Bluetooth tidak didukung di browser ini. Gunakan Chrome/Edge di Android/Desktop.');
+            alert(BluetoothChat.browserSupportMessage ? BluetoothChat.browserSupportMessage() : 'Web Bluetooth tidak didukung di browser ini. Gunakan Chrome/Edge atau mode QR manual.');
             return;
         }
         alert('Fitur panggilan Bluetooth memerlukan server GATT khusus. Fitur ini akan diaktifkan di versi berikutnya.');
@@ -408,7 +442,7 @@ const App = (function() {
 
     function startBluetoothChat() {
         if (!BluetoothChat.isSupported()) {
-            alert('Web Bluetooth tidak didukung di browser ini. Gunakan Chrome/Edge di Android/Desktop.');
+            alert(BluetoothChat.browserSupportMessage ? BluetoothChat.browserSupportMessage() : 'Web Bluetooth tidak didukung di browser ini. Gunakan Chrome/Edge atau mode QR manual.');
             return;
         }
         alert('Fitur chat Bluetooth mesh memerlukan server GATT khusus dan relay antar perangkat. Fitur ini akan diaktifkan di versi berikutnya.');
@@ -429,6 +463,9 @@ const App = (function() {
         connectBluetooth,
         startBluetoothCall,
         startBluetoothChat,
-        renderMessages
+        renderMessages,
+        openScannerModal,
+        closeScannerModal,
+        showScannerFallback
     };
 })();

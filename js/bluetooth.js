@@ -13,9 +13,22 @@ const BluetoothChat = (function() {
         return typeof navigator !== 'undefined' && typeof navigator.bluetooth === 'object';
     }
 
+    function browserSupportMessage() {
+        const hasSecureContext = typeof window !== 'undefined' && window.isSecureContext;
+        const isSafari = typeof navigator !== 'undefined' && /Safari\//.test(navigator.userAgent) && !/Chrome\//.test(navigator.userAgent);
+
+        if (isSafari) {
+            return 'Safari belum mendukung Web Bluetooth di versi standar. Gunakan Chrome/Edge di Android/Desktop atau lanjutkan dengan transfer QR.';
+        }
+        if (!hasSecureContext) {
+            return 'Browser harus berjalan di HTTPS/localhost agar Web Bluetooth bisa dipakai.';
+        }
+        return 'Web Bluetooth tidak didukung di browser ini. Gunakan Chrome/Edge atau mode QR manual.';
+    }
+
     async function scan() {
         if (!isSupported()) {
-            throw new Error('Web Bluetooth tidak didukung di browser ini. Gunakan Chrome/Edge di Android/Desktop.');
+            throw new Error(browserSupportMessage());
         }
         device = await navigator.bluetooth.requestDevice({
             acceptAllDevices: true,
@@ -26,7 +39,7 @@ const BluetoothChat = (function() {
 
     async function connect() {
         if (!isSupported()) {
-            throw new Error('Web Bluetooth tidak didukung di browser ini.');
+            throw new Error(browserSupportMessage());
         }
         if (!device) throw new Error('Tidak ada device yang dipilih');
         server = await device.gatt.connect();
@@ -150,6 +163,7 @@ const BluetoothChat = (function() {
         sendChatMessage,
         getStatus,
         disconnect,
-        isSupported
+        isSupported,
+        browserSupportMessage
     };
 })();

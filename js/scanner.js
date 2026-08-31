@@ -9,23 +9,23 @@ const QRScanner = (function() {
     let lastScanTime = 0;
     const DEBOUNCE_MS = 2000;
 
-    function isSupported() {
-        return (
-            (typeof BarcodeDetector !== 'undefined') ||
-            (typeof navigator !== 'undefined' &&
-             navigator.mediaDevices &&
-             navigator.mediaDevices.getUserMedia)
+    function canUseCamera() {
+        return !!(
+            typeof navigator !== 'undefined' &&
+            navigator.mediaDevices &&
+            navigator.mediaDevices.getUserMedia
         );
     }
 
+    function isSupported() {
+        return canUseCamera();
+    }
+
     function getUnsupportedReason() {
-        if (typeof navigator === 'undefined' || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-            return 'Browser ini tidak mendukung akses kamera. Pastikan menggunakan HTTPS atau localhost.';
+        if (!canUseCamera()) {
+            return 'Browser ini tidak mendukung akses kamera. Pastikan menggunakan HTTPS/localhost dan browser yang modern.';
         }
-        if (typeof BarcodeDetector === 'undefined') {
-            return 'Browser ini belum mendukung scanner QR native. Silakan gunakan Chrome, Edge, atau Safari terbaru.';
-        }
-        return 'Scanner tidak dapat dijalankan di environment ini.';
+        return 'Scanner otomatis tidak tersedia di browser ini. Kamu tetap bisa menggunakan mode manual paste.';
     }
 
     async function initDetector() {
@@ -48,12 +48,6 @@ const QRScanner = (function() {
             return false;
         }
 
-        const hasDetector = await initDetector();
-        if (!hasDetector) {
-            alert('Browser ini tidak mendukung scanner QR. Silakan gunakan Chrome, Edge, atau Safari terbaru.');
-            return false;
-        }
-
         try {
             stream = await navigator.mediaDevices.getUserMedia({
                 video: {
@@ -68,19 +62,32 @@ const QRScanner = (function() {
             scanCanvas = document.createElement('canvas');
             scanCtx = scanCanvas.getContext('2d', { willReadFrequently: true });
 
-            scanning = true;
-            requestAnimationFrame(scanLoop);
+            const hasDetector = await initDetector();
+            if (hasDetector) {
+                scanning = true;
+                requestAnimationFrame(scanLoop);
+            } else {
+                scanning = false;
+                detector = null;
+                if (window.App && window.App.showScannerFallback) {
+                    window.App.showScannerFallback('Scanner otomatis tidak tersedia di browser ini. Gunakan mode paste manual untuk QR AES-256-GCM.');
+                }
+            }
             return true;
         } catch (err) {
             console.error('Camera access failed:', err);
-            alert('Gagal mengakses kamera: ' + err.message + '\nPastikan izin kamera diberikan.');
+            alert('Gagal mengakses kamera: ' + (err && err.message ? err.message : err) + '\nPastikan izin kamera diberikan.');
             return false;
         }
     }
 
     async function scanLoop() {
-        if (!scanning || !video || !onDetect || !detector || !scanCtx) {
-            if (scanning) requestAnimationFrame(scanLoop);
+        if (!scanning || !video || !onDetect || !scanCtx) {
+            return;
+        }
+
+        if (!detector) {
+            scanning = false;
             return;
         }
 
@@ -123,6 +130,7 @@ const QRScanner = (function() {
     function stopScanner() {
         scanning = false;
         detector = null;
+        onDetect = null;
         lastScanTime = 0;
         if (stream) {
             stream.getTracks().forEach(track => track.stop());

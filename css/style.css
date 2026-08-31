@@ -299,6 +299,27 @@ section h3 {
 
 .scanner-section {
     display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    background: rgba(10, 10, 20, 0.82);
+    padding: 20px 12px;
+    backdrop-filter: blur(8px);
+}
+
+.scanner-section.is-open {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.scanner-modal {
+    width: min(100%, 500px);
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 16px;
+    box-shadow: var(--shadow);
 }
 
 .scanner-header {
