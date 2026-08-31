@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="theme-color" content="#1a1a2e">
+    <meta name="description" content="Aplikasi chat dan panggilan offline via Bluetooth dengan QR Code">
+    <title>BT QR Chat</title>
+    <link rel="manifest" href="manifest.json">
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>BT QR Chat</h1>
+            <p class="subtitle">Offline • Enkripsi AES-256-GCM • Tanpa Database</p>
+        </header>
+
+        <main>
+            <section class="qr-section">
+                <div class="qr-display">
+                    <canvas id="qrCanvas" width="200" height="200"></canvas>
+                </div>
+                <div class="qr-controls">
+                    <input type="range" id="speedInput" min="100" max="5000" value="1000" step="100">
+                    <label for="speedInput">Update QR: <span id="speedLabel">1000</span>ms</label>
+                </div>
+            </section>
+
+            <section class="input-section">
+                <div class="input-row">
+                    <textarea id="textInput" placeholder="Ketik pesan di sini... QR akan update otomatis" rows="3"></textarea>
+                </div>
+                <div class="button-row">
+                    <button id="micBtn" class="btn btn-mic">🎤 Suara</button>
+                    <span id="micStatus" class="status-text"></span>
+                </div>
+                <div class="input-row">
+                    <input type="password" id="passInput" placeholder="Password opsional untuk enkripsi tambahan">
+                    <button id="setPassBtn" class="btn btn-small">Set Password</button>
+                    <span id="passStatus" class="status-text"></span>
+                </div>
+            </section>
+
+            <section class="scanner-section" id="scannerSection" style="display:none;">
+                <div class="scanner-header">
+                    <h3>Scanner QR</h3>
+                    <button id="closeScannerBtn" class="btn btn-small">Tutup</button>
+                </div>
+                <div class="video-container">
+                    <video id="scannerVideo" playsinline autoplay muted></video>
+                    <div class="scan-overlay" id="scanOverlay">
+                        <div class="scan-frame"></div>
+                    </div>
+                </div>
+                <div class="scan-result">
+                    <p><strong>Hasil Scan:</strong></p>
+                    <div id="scannedText" class="scan-text">Menunggu QR code...</div>
+                    <div id="decryptedPreview" class="scan-text"></div>
+                    <div class="manual-scan">
+                        <label for="manualQRInput">Jika scanner tidak berfungsi, paste isi QR di sini:</label>
+                        <textarea id="manualQRInput" rows="2" placeholder='{"e":"...","i":"...","s":"..."}'></textarea>
+                        <button id="manualScanBtn" class="btn btn-small">Proses Manual</button>
+                    </div>
+                </div>
+            </section>
+
+            <div class="button-row" style="justify-content:center; margin: 12px 0;">
+                <button id="scanBtn" class="btn btn-ble">📷 Scan QR</button>
+            </div>
+
+            <section class="settings-section">
+                <div class="setting-row">
+                    <label class="toggle-label">
+                        <input type="checkbox" id="encryptToggle" checked>
+                        <span>AES-256-GCM Enkripsi</span>
+                    </label>
+                    <span id="encryptStatus" class="status-text">AES-256-GCM aktif</span>
+                </div>
+                <div class="setting-row">
+                    <span id="keyStatus" class="status-text">Kunci AES: belum ada</span>
+                </div>
+            </section>
+
+            <section class="messages-section">
+                <div class="messages-header">
+                    <h3>Pesan Diterima</h3>
+                    <button id="clearBtn" class="btn btn-small btn-danger">Hapus Semua</button>
+                </div>
+                <div id="msgList" class="msg-list">
+                    <p class="empty-msg">Belum ada pesan</p>
+                </div>
+            </section>
+
+            <section class="data-section">
+                <div class="button-row">
+                    <button id="exportBtn" class="btn">Export Data</button>
+                    <label class="btn btn-upload">
+                        Import Data
+                        <input type="file" id="importInput" accept=".json" hidden>
+                    </label>
+                </div>
+            </section>
+
+            <section class="ble-section" id="bleSection">
+                <h3>Bluetooth Chat & Call</h3>
+                <div class="ble-info">
+                    <p>Jarak: ~125m per hop • Relay otomatis</p>
+                    <p class="ble-note">Catatan: Web Bluetooth hanya didukung di Chrome/Edge (tidak di Safari).</p>
+                </div>
+                <div class="button-row">
+                    <button id="bleScanBtn" class="btn btn-ble">Scan Device</button>
+                    <button id="bleConnectBtn" class="btn btn-ble">Connect</button>
+                </div>
+                <div class="button-row">
+                    <button id="bleCallBtn" class="btn btn-call">📞 Call</button>
+                    <button id="bleChatBtn" class="btn btn-ble-chat">💬 Chat BLE</button>
+                </div>
+                <span id="bleStatus" class="status-text">Belum terhubung</span>
+            </section>
+        </main>
+
+        <footer>
+            <p>BT QR Chat • Offline-First • AES-256-GCM • No Database</p>
+        </footer>
+    </div>
+
+    <script src="js/qrcode.js"></script>
+    <script src="js/crypto.js"></script>
+    <script src="js/scanner.js"></script>
+    <script src="js/storage.js"></script>
+    <script src="js/bluetooth.js"></script>
+    <script src="js/app.js"></script>
+    <script>
+        App.init();
+
+        const closeScannerBtn = document.getElementById('closeScannerBtn');
+        if (closeScannerBtn) {
+            closeScannerBtn.addEventListener('click', () => {
+                QRScanner.stopScanner();
+                document.getElementById('scannerSection').style.display = 'none';
+                document.getElementById('scanBtn').textContent = '📷 Scan QR';
+            });
+        }
+
+        window.App = App;
+    </script>
+</body>
+</html>

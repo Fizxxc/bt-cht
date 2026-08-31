@@ -1,0 +1,434 @@
+const App = (function() {
+    let currentText = '';
+    let currentQR = null;
+    let updateTimer = null;
+    let updateInterval = 1000;
+    let isEncrypted = true;
+    let isListening = false;
+    let recognition = null;
+    let decryptedMessages = [];
+
+    const els = {};
+
+    function init() {
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('./sw.js').catch(err => {
+                console.warn('Service Worker registration failed:', err);
+            });
+        }
+
+        els.textInput = document.getElementById('textInput');
+        els.qrCanvas = document.getElementById('qrCanvas');
+        els.scannerVideo = document.getElementById('scannerVideo');
+        els.scannedText = document.getElementById('scannedText');
+        els.decryptedPreview = document.getElementById('decryptedPreview');
+        els.manualQRInput = document.getElementById('manualQRInput');
+        els.micBtn = document.getElementById('micBtn');
+        els.micStatus = document.getElementById('micStatus');
+        els.scanBtn = document.getElementById('scanBtn');
+        els.scannerSection = document.getElementById('scannerSection');
+        els.encryptToggle = document.getElementById('encryptToggle');
+        els.encryptStatus = document.getElementById('encryptStatus');
+        els.msgList = document.getElementById('msgList');
+        els.clearBtn = document.getElementById('clearBtn');
+        els.exportBtn = document.getElementById('exportBtn');
+        els.importInput = document.getElementById('importInput');
+        els.passInput = document.getElementById('passInput');
+        els.setPassBtn = document.getElementById('setPassBtn');
+        els.passStatus = document.getElementById('passStatus');
+        els.keyStatus = document.getElementById('keyStatus');
+        els.speedInput = document.getElementById('speedInput');
+        els.bleSection = document.getElementById('bleSection');
+        els.bleScanBtn = document.getElementById('bleScanBtn');
+        els.bleConnectBtn = document.getElementById('bleConnectBtn');
+        els.bleStatus = document.getElementById('bleStatus');
+        els.bleCallBtn = document.getElementById('bleCallBtn');
+        els.bleChatBtn = document.getElementById('bleChatBtn');
+
+        if (CryptoManager.hasKeys()) {
+            els.keyStatus.textContent = 'Kunci AES aktif';
+        } else {
+            els.keyStatus.textContent = 'Kunci AES: belum ada';
+        }
+
+        els.textInput.addEventListener('input', onTextInput);
+        els.micBtn.addEventListener('click', toggleVoice);
+        els.scanBtn.addEventListener('click', toggleScanner);
+        els.encryptToggle.addEventListener('change', onEncryptToggle);
+        els.clearBtn.addEventListener('click', clearAll);
+        els.exportBtn.addEventListener('click', exportData);
+        els.importInput.addEventListener('change', importData);
+        els.setPassBtn.addEventListener('click', setPassphrase);
+        els.speedInput.addEventListener('input', onSpeedChange);
+        els.bleScanBtn.addEventListener('click', scanBluetooth);
+        els.bleConnectBtn.addEventListener('click', connectBluetooth);
+        els.bleCallBtn.addEventListener('click', startBluetoothCall);
+        els.bleChatBtn.addEventListener('click', startBluetoothChat);
+
+        const manualScanBtn = document.getElementById('manualScanBtn');
+        if (manualScanBtn) {
+            manualScanBtn.addEventListener('click', () => {
+                const text = els.manualQRInput.value.trim();
+                if (text) {
+                    onScannedQR(text);
+                }
+            });
+        }
+
+        updateQR();
+    }
+
+    function onTextInput() {
+        currentText = els.textInput.value;
+        scheduleQRUpdate();
+    }
+
+    function onSpeedChange() {
+        const val = parseInt(els.speedInput.value, 10);
+        if (!isNaN(val) && val >= 100) {
+            updateInterval = val;
+            scheduleQRUpdate();
+        }
+    }
+
+    function scheduleQRUpdate() {
+        if (updateTimer) clearTimeout(updateTimer);
+        updateTimer = setTimeout(() => {
+            updateQR();
+        }, updateInterval);
+    }
+
+    async function updateQR() {
+        if (!currentText || currentText.trim() === '') {
+            currentQR = null;
+            drawEmptyQR();
+            return;
+        }
+
+        let payload = currentText;
+        if (isEncrypted) {
+            try {
+                const enc = await CryptoManager.encrypt(payload);
+                payload = JSON.stringify({ e: enc.ciphertext, i: enc.iv, s: enc.salt });
+            } catch (e) {
+                payload = '[ENCRYPT_ERROR]';
+            }
+        }
+
+        try {
+            currentQR = new QRCodeGenerator(payload, {
+                errorCorrectionLevel: 1,
+                version: 0
+            });
+            currentQR.renderToCanvas(els.qrCanvas, 5);
+        } catch (e) {
+            console.error('QR generation error:', e);
+            drawEmptyQR();
+        }
+    }
+
+    function drawEmptyQR() {
+        const ctx = els.qrCanvas.getContext('2d');
+        const size = 200;
+        els.qrCanvas.width = size;
+        els.qrCanvas.height = size;
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, size, size);
+        ctx.fillStyle = '#000000';
+        ctx.font = '12px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('Ketik pesan di sini', size / 2, size / 2);
+    }
+
+    function toggleVoice() {
+        if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
+            alert('Browser ini tidak mendukung Speech Recognition');
+            return;
+        }
+
+        if (isListening) {
+            stopVoice();
+        } else {
+            startVoice();
+        }
+    }
+
+    function startVoice() {
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        recognition = new SpeechRecognition();
+        recognition.continuous = true;
+        recognition.interimResults = true;
+        recognition.lang = 'id-ID';
+
+        recognition.onresult = (event) => {
+            let transcript = '';
+            for (let i = event.resultIndex; i < event.results.length; i++) {
+                transcript += event.results[i][0].transcript;
+            }
+            els.textInput.value = transcript;
+            currentText = transcript;
+            scheduleQRUpdate();
+        };
+
+        recognition.onerror = (event) => {
+            console.error('Speech error:', event.error);
+            stopVoice();
+        };
+
+        recognition.onend = () => {
+            if (isListening) {
+                recognition.start();
+            }
+        };
+
+        recognition.start();
+        isListening = true;
+        els.micBtn.textContent = 'Stop';
+        els.micBtn.classList.add('recording');
+        els.micStatus.textContent = 'Mendengarkan...';
+    }
+
+    function stopVoice() {
+        isListening = false;
+        if (recognition) {
+            recognition.stop();
+            recognition = null;
+        }
+        els.micBtn.textContent = '🎤 Suara';
+        els.micBtn.classList.remove('recording');
+        els.micStatus.textContent = '';
+    }
+
+    async function toggleScanner() {
+        if (QRScanner.isScanning()) {
+            QRScanner.stopScanner();
+            els.scannerSection.style.display = 'none';
+            els.scanBtn.textContent = '📷 Scan QR';
+            return;
+        }
+
+        if (!QRScanner.isSupported()) {
+            alert(QRScanner.getUnsupportedReason() + '\n\nSebagai alternatif, kamu bisa:\n1. Gunakan Chrome/Edge/Safari terbaru\n2. Paste isi QR secara manual');
+            return;
+        }
+
+        els.scannerSection.style.display = 'block';
+        els.scannedText.textContent = 'Menunggu QR code...';
+        els.decryptedPreview.textContent = '';
+
+        const ok = await QRScanner.startScanner(els.scannerVideo, (text) => {
+            onScannedQR(text);
+        });
+
+        if (!ok) {
+            els.scannerSection.style.display = 'none';
+            els.scanBtn.textContent = '📷 Scan QR';
+        } else {
+            els.scanBtn.textContent = '⏹ Stop Scan';
+        }
+    }
+
+    async function onScannedQR(text) {
+        if (!text) return;
+
+        els.scannedText.textContent = 'Raw: ' + text.slice(0, 120);
+        els.decryptedPreview.textContent = '';
+
+        try {
+            const parsed = JSON.parse(text);
+            if (parsed.e && parsed.i && parsed.s) {
+                const decrypted = await CryptoManager.decrypt(parsed.e, parsed.i);
+                showDecryptedMessage(decrypted);
+                StorageManager.addMessage({
+                    text: decrypted,
+                    encrypted: true,
+                    direction: 'received'
+                });
+                els.decryptedPreview.textContent = 'Decrypted: ' + decrypted.slice(0, 120);
+            } else {
+                showDecryptedMessage(text);
+                StorageManager.addMessage({
+                    text: text,
+                    encrypted: false,
+                    direction: 'received'
+                });
+                els.decryptedPreview.textContent = 'Plain: ' + text.slice(0, 120);
+            }
+        } catch (e) {
+            showDecryptedMessage(text);
+            StorageManager.addMessage({
+                text: text,
+                encrypted: false,
+                direction: 'received'
+            });
+            els.decryptedPreview.textContent = 'Plain: ' + text.slice(0, 120);
+        }
+
+        renderMessages();
+    }
+
+    function showDecryptedMessage(text) {
+        decryptedMessages.unshift({
+            text: text,
+            timestamp: Date.now()
+        });
+        if (decryptedMessages.length > 50) decryptedMessages.pop();
+    }
+
+    function renderMessages() {
+        const messages = StorageManager.getMessages().slice(-20);
+        els.msgList.innerHTML = '';
+        messages.forEach(msg => {
+            const div = document.createElement('div');
+            div.className = 'msg-item';
+            const isSent = msg.direction === 'sent';
+            div.innerHTML = `
+                <span class="msg-dir">${isSent ? 'Kirim' : 'Terima'}</span>
+                <span class="msg-text">${escapeHtml(msg.text).slice(0, 120)}</span>
+                <span class="msg-time">${new Date(msg.timestamp).toLocaleTimeString()}</span>
+                <button class="msg-delete" data-id="${msg.id}">Hapus</button>
+            `;
+            els.msgList.appendChild(div);
+        });
+
+        els.msgList.querySelectorAll('.msg-delete').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const id = btn.getAttribute('data-id');
+                const msgs = StorageManager.getMessages().filter(m => m.id !== id);
+                StorageManager.set('messages', msgs);
+                renderMessages();
+            });
+        });
+    }
+
+    function escapeHtml(str) {
+        const div = document.createElement('div');
+        div.textContent = str;
+        return div.innerHTML;
+    }
+
+    function onEncryptToggle() {
+        isEncrypted = els.encryptToggle.checked;
+        els.encryptStatus.textContent = isEncrypted ? 'AES-256-GCM aktif' : 'Tanpa enkripsi';
+        scheduleQRUpdate();
+    }
+
+    async function setPassphrase() {
+        const pass = els.passInput.value;
+        if (!pass || pass.length < 6) {
+            els.passStatus.textContent = 'Password minimal 6 karakter';
+            return;
+        }
+
+        try {
+            const key = await CryptoManager.deriveKeyFromPassword(pass, crypto.getRandomValues(new Uint8Array(16)));
+            const exported = await crypto.subtle.exportKey('raw', key);
+            localStorage.setItem('btchat_pass_key', btoa(String.fromCharCode.apply(null, Array.from(new Uint8Array(exported)))));
+            els.passStatus.textContent = 'Kunci dari password disimpan';
+        } catch (e) {
+            els.passStatus.textContent = 'Gagal menyimpan kunci';
+        }
+    }
+
+    function clearAll() {
+        if (confirm('Hapus SEMUA data lokal (pesan, kunci, setting)? Aksi ini tidak bisa dibatalkan.')) {
+            CryptoManager.clearKeys();
+            StorageManager.clearAll();
+            localStorage.removeItem('btchat_pass_key');
+            decryptedMessages = [];
+            renderMessages();
+            els.keyStatus.textContent = 'Kunci AES: belum ada';
+            els.passInput.value = '';
+            els.passStatus.textContent = 'Data dihapus';
+            updateQR();
+        }
+    }
+
+    function exportData() {
+        const json = StorageManager.exportData();
+        const blob = new Blob([json], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'btchat_backup_' + new Date().toISOString().slice(0, 10) + '.json';
+        a.click();
+        URL.revokeObjectURL(url);
+    }
+
+    function importData(event) {
+        const file = event.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+            const ok = StorageManager.importData(reader.result);
+            if (ok) {
+                alert('Data berhasil diimpor');
+                renderMessages();
+            } else {
+                alert('Gagal mengimpor data');
+            }
+        };
+        reader.readAsText(file);
+    }
+
+    async function scanBluetooth() {
+        if (!BluetoothChat.isSupported()) {
+            alert('Web Bluetooth tidak didukung di browser ini. Gunakan Chrome/Edge di Android/Desktop.');
+            return;
+        }
+        try {
+            const name = await BluetoothChat.scan();
+            els.bleStatus.textContent = 'Menemukan: ' + name;
+        } catch (e) {
+            els.bleStatus.textContent = 'Scan dibatalkan/gagal: ' + e.message;
+        }
+    }
+
+    async function connectBluetooth() {
+        if (!BluetoothChat.isSupported()) {
+            alert('Web Bluetooth tidak didukung di browser ini. Gunakan Chrome/Edge di Android/Desktop.');
+            return;
+        }
+        try {
+            await BluetoothChat.connect();
+            const status = BluetoothChat.getStatus();
+            els.bleStatus.textContent = 'Terhubung ke ' + (status.device || 'Unknown');
+        } catch (e) {
+            els.bleStatus.textContent = 'Gagal terhubung: ' + e.message;
+        }
+    }
+
+    function startBluetoothCall() {
+        if (!BluetoothChat.isSupported()) {
+            alert('Web Bluetooth tidak didukung di browser ini. Gunakan Chrome/Edge di Android/Desktop.');
+            return;
+        }
+        alert('Fitur panggilan Bluetooth memerlukan server GATT khusus. Fitur ini akan diaktifkan di versi berikutnya.');
+    }
+
+    function startBluetoothChat() {
+        if (!BluetoothChat.isSupported()) {
+            alert('Web Bluetooth tidak didukung di browser ini. Gunakan Chrome/Edge di Android/Desktop.');
+            return;
+        }
+        alert('Fitur chat Bluetooth mesh memerlukan server GATT khusus dan relay antar perangkat. Fitur ini akan diaktifkan di versi berikutnya.');
+    }
+
+    function getState() {
+        return { currentText, isEncrypted, currentQR, updateInterval, decryptedMessages };
+    }
+
+    return {
+        init,
+        getState,
+        updateQR,
+        clearAll,
+        exportData,
+        importData,
+        scanBluetooth,
+        connectBluetooth,
+        startBluetoothCall,
+        startBluetoothChat,
+        renderMessages
+    };
+})();
